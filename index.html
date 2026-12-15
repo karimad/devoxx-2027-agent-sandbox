@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Exécuter du code d'agent IA sans lui confier les clés | Devoxx France 2027</title>
-<meta name="description" content="Support de la proposition Devoxx France 2027 : isolation du code d'agents IA sur Kubernetes agent-sandbox.">
+<title>Un agent IA qui exécute du code : l'isoler, puis le gouverner | Devoxx France 2027</title>
+<meta name="description" content="Support de la proposition Devoxx France 2027 : isolation et gouvernance du code d'agents IA sur Kubernetes agent-sandbox.">
 <meta name="robots" content="noindex">
 <style>
   :root {
@@ -177,7 +177,7 @@
 
 <!-- 1 -->
 <section class="slide dark title">
-  <h1>Exécuter du code d'agent IA sans lui confier les clés</h1>
+  <h1>Un agent IA qui exécute du code : l'isoler, puis le gouverner</h1>
   <div class="sub">Retour d'expérience sur Kubernetes agent-sandbox</div>
   <div class="who"><b>Karim Mehalebi</b>, Technical Lead<br>Devoxx France 2027 · proposition Conference (45 min) · piste Security &amp; Privacy</div>
 </section>
@@ -191,7 +191,7 @@
       <div class="card"><div class="ico amber"><svg><use href="#i-key"/></svg></div><h3>Clés à portée</h3><p>Le code tourne souvent là où se trouvent les credentials cloud.</p></div>
       <div class="card"><div class="ico"><svg><use href="#i-clock"/></svg></div><h3>Isolation lente</h3><p>Un sandbox neuf par requête coûte 8 à 12 s de démarrage dans nos essais locaux.</p></div>
     </div>
-    <p class="small">Question du talk : comment isoler chaque requête sans la ralentir, et sans jamais confier de clé à l'appelant ?</p>
+    <p class="small">Questions du talk : comment isoler chaque requête sans la ralentir ni confier de clé à l'appelant, puis décider ce que l'agent a le droit de faire ?</p>
   </div>
 </section>
 
@@ -281,15 +281,63 @@
   <h2>Des règles deny inopérantes laissaient tout passer</h2>
   <div class="body">
     <div class="split" style="grid-template-columns: 1.15fr 0.85fr;">
-      <div class="code"><span class="c"># schéma simplifié</span><br><span class="k">deny</span> if command <span class="k">contains</span> <span class="s">"rm -rf"</span></div>
+      <div class="code"><span class="c"># schéma simplifié</span><br><span class="k">deny</span> if action.tool <span class="k">startswith</span> <span class="s">"delete-"</span></div>
       <div style="display:grid; gap:1.2cqw;">
-        <div class="node warn" style="flex:none;">Opérateur <code>contains</code> absent du DSL</div>
+        <div class="node warn" style="flex:none;">Opérateur <code>startswith</code> absent du DSL</div>
         <div class="node warn" style="flex:none;">La règle ne se déclenche jamais</div>
         <div class="node bad" style="flex:none;">L'action est autorisée</div>
       </div>
     </div>
     <p>Correctif : <code>contains</code>, <code>startswith</code> et <code>endswith</code> ajoutés au DSL (<a href="https://github.com/microsoft/agent-governance-toolkit/pull/3924">PR #3924</a>, mergée le 15 septembre 2026).</p>
-    <p class="small" style="font-size:1.7cqw;">Le même schéma est revenu dans d'autres couches du même projet : callbacks et appels asynchrones.</p>
+    <p class="small" style="font-size:1.7cqw;">Constaté : une action « delete-users » passait sans erreur ni avertissement. Le même schéma est revenu dans d'autres couches du même projet : callbacks et appels asynchrones.</p>
+  </div>
+</section>
+
+<!-- 8b -->
+<section class="slide">
+  <h2>Isoler ne suffit pas : il faut aussi gouverner</h2>
+  <div class="body">
+    <p>Le sandbox limite ce que le code peut atteindre. Une politique décide de ce que l'agent a le droit de demander.</p>
+    <div class="flow">
+      <div class="node">Agent<small>demande une action</small></div>
+      <div class="arrow"></div>
+      <div class="node hot">Classifieur + politique<small>avant l'envoi au pod</small></div>
+      <div class="arrow"></div>
+      <div class="node">Sandbox<small>exécute si autorisé</small></div>
+      <div class="arrow"></div>
+      <div class="node warn">Contrôle de la réponse<small>en sortie</small></div>
+    </div>
+    <p class="small">Ces contrôles tournent hors du pod : le code qui s'y exécute ne peut ni modifier la politique ni sauter le classifieur.</p>
+  </div>
+</section>
+
+<!-- 8c -->
+<section class="slide">
+  <h2>Le classifieur de commandes se contourne</h2>
+  <div class="body">
+    <table>
+      <thead><tr><th>Commande envoyée</th><th>Décision</th><th>Résultat sur le pod</th></tr></thead>
+      <tbody>
+        <tr><td><code>rm -rf /data</code></td><td>Refusée</td><td>Rien n'est supprimé</td></tr>
+        <tr><td><code>rm -r -f /data</code></td><td>Autorisée</td><td>Dossier supprimé</td></tr>
+        <tr><td>Script Python qui construit « rm -rf » à l'exécution</td><td>Autorisée</td><td>Dossier supprimé</td></tr>
+      </tbody>
+    </table>
+    <p class="small">Le classifieur ne reconnaît que les options collées (<code>-rf</code>) et ne lit pas ce qu'un script lance ensuite. Mesures sur un vrai pod.</p>
+  </div>
+</section>
+
+<!-- 8d -->
+<section class="slide">
+  <h2>Le verrou du routeur par label se contourne</h2>
+  <div class="body">
+    <div class="flow">
+      <div class="node">Pod sans label<small>connexion refusée</small></div>
+      <div class="node">Label dans un autre namespace<small>connexion refusée</small></div>
+      <div class="node bad">Label du routeur, namespace du routeur<small>commande exécutée</small></div>
+    </div>
+    <p>N'importe quel service qui peut créer un pod avec le bon label passe devant la politique.</p>
+    <p class="small">Correctif testé en local : une ValidatingAdmissionPolicy réserve ce label aux pods créés par le ReplicaSet controller.</p>
   </div>
 </section>
 
@@ -300,6 +348,7 @@
     <div class="principle"><div class="n">1</div><p>Une règle impossible à évaluer refuse l'action.</p></div>
     <div class="principle"><div class="n">2</div><p>On teste le chemin d'erreur autant que le chemin nominal.</p></div>
     <div class="principle"><div class="n">3</div><p>Chaque requête repart d'un état propre, sans credentials.</p></div>
+    <div class="principle"><div class="n">4</div><p>La politique s'exécute hors du pod, là où le code ne la modifie pas.</p></div>
   </div>
 </section>
 
@@ -325,11 +374,12 @@
   <div class="body">
     <div class="tl">
       <div><span class="t">0 à 5</span><span class="d">Le problème et le modèle de menace</span></div>
-      <div><span class="t">5 à 15</span><span class="d">Architecture : sandbox par requête, pool préchauffé, RBAC</span></div>
-      <div><span class="t">15 à 25</span><span class="d">IRSA sans AWS et rejet des tokens forgés</span></div>
-      <div><span class="t">25 à 33</span><span class="d">Les credentials qui survivent au nettoyage</span></div>
-      <div><span class="t">33 à 41</span><span class="d">Le fail-open : un garde-fou qui laisse passer</span></div>
-      <div><span class="t">41 à 45</span><span class="d">Règles de conception et questions</span></div>
+      <div><span class="t">5 à 13</span><span class="d">Architecture : sandbox par requête, pool préchauffé, RBAC</span></div>
+      <div><span class="t">13 à 20</span><span class="d">IRSA sans AWS et rejet des tokens forgés</span></div>
+      <div><span class="t">20 à 26</span><span class="d">Les credentials qui survivent au nettoyage</span></div>
+      <div><span class="t">26 à 31</span><span class="d">Le fail-open : un garde-fou qui laisse passer</span></div>
+      <div><span class="t">31 à 40</span><span class="d">Gouvernance : classifieur, politique, verrou du routeur</span></div>
+      <div><span class="t">40 à 45</span><span class="d">Règles de conception et questions</span></div>
     </div>
   </div>
 </section>
@@ -341,7 +391,8 @@
     <b>Karim Mehalebi</b>, Technical Lead<br>
     GitHub : <a href="https://github.com/karimad">github.com/karimad</a><br>
     Medium : <a href="https://medium.com/@kmehaleb">medium.com/@kmehaleb</a><br>
-    Article : « Running AI Agent Code Safely on Kubernetes » (août 2026)
+    Articles : « Running AI Agent Code Safely on Kubernetes » (août 2026)<br>
+    et « <a href="https://medium.com/@kmehaleb/isolation-isnt-governance-testing-a-policy-layer-on-an-ai-agent-sandbox-f84898e81a79">Isolation Isn't Governance</a> »
   </div>
 </section>
 
